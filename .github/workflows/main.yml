@@ -1,0 +1,102 @@
+# Crea l'installer Windows di Mixxx 2.6.1 con le modifiche personali.
+# I passaggi seguono quelli ufficiali di Mixxx (.github/workflows/build.yml).
+name: Mixxx personalizzato per Windows
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  windows:
+    name: Installer Windows 64 bit
+    runs-on: windows-2022
+    timeout-minutes: 350
+    steps:
+      - name: Prepara git
+        run: git config --global core.autocrlf false
+
+      - name: Scarica le modifiche
+        uses: actions/checkout@v4
+        with:
+          path: personale
+
+      - name: Scarica Mixxx 2.6.1
+        uses: actions/checkout@v4
+        with:
+          repository: mixxxdj/mixxx
+          ref: "2.6.1"
+          path: mixxx
+          fetch-depth: 0
+
+      - name: Estrai le modifiche
+        shell: pwsh
+        run: Expand-Archive personale/modifiche.zip -DestinationPath personale
+
+      - name: Applica le modifiche
+        shell: bash
+        working-directory: mixxx
+        run: |
+          git apply --ignore-whitespace --verbose ../personale/modifiche/modifiche.patch
+          cp -r ../personale/modifiche/NotteBlu res/skins/
+          cp ../personale/modifiche/Hercules* res/controllers/
+          cp ../personale/modifiche/icone/*.svg res/images/library/
+          cp ../personale/modifiche/font/* res/fonts/
+
+      - name: CMake
+        uses: jwlawson/actions-setup-cmake@v2
+        with:
+          cmake-version: "3.30.x"
+
+      - name: Compilatore Microsoft
+        uses: ilammy/msvc-dev-cmd@v1
+        with:
+          arch: x64
+
+      - name: Librerie di Mixxx
+        shell: cmd
+        working-directory: mixxx
+        run: tools\windows_buildenv.bat setup
+        env:
+          BUILDENV_BASEPATH: C:\buildenv
+          BUILDENV_RELEASE: "TRUE"
+
+      - name: Configura
+        shell: pwsh
+        working-directory: mixxx
+        run: >-
+          cmake -S . -B build
+          -DBULK=ON -DHSS1394=ON -DLOCALECOMPARE=ON -DMAD=ON -DMEDIAFOUNDATION=ON
+          -DMODPLUG=ON -DQT6=ON -DQML=ON -DWAVPACK=ON
+          -DVCPKG_TARGET_TRIPLET=x64-windows-release
+          -DCMAKE_BUILD_TYPE=RelWithDebInfo
+          -DDEBUG_ASSERTIONS_FATAL=OFF -DBATTERY=ON -DBROADCAST=ON
+          -DDOWNLOAD_MANUAL=ON -DHID=ON -DKEYFINDER=ON -DLILV=ON -DOPUS=ON
+          -DQTKEYCHAIN=ON -DVINYLCONTROL=ON -DBUILD_TESTING=OFF -DBUILD_BENCH=OFF
+        env:
+          CC: cl
+          CXX: cl
+
+      - name: Compila (è il passaggio lungo)
+        shell: pwsh
+        working-directory: mixxx
+        run: cmake --build build --config RelWithDebInfo
+        env:
+          CC: cl
+          CXX: cl
+
+      - name: Crea l'installer
+        shell: pwsh
+        working-directory: mixxx/build
+        run: |
+          dotnet.exe tool install --global wix --version 6.0.2
+          wix extension add --global WixToolset.UI.wixext/6.0.2
+          cpack -G WIX -V
+
+      - name: Pubblica l'installer
+        uses: actions/upload-artifact@v4
+        with:
+          name: Mixxx personalizzato Windows
+          path: mixxx/build/*.msi
+          if-no-files-found: error
